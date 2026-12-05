@@ -81,4 +81,4 @@ Larger planned work and its design notes live in [issues-backlog.md](issues-back
 - Decide what to filter from `ex.ToString()` in global exception handlers (it may include local paths).
 - The WPF-UI ContextMenu entrance animation (slides down from above the trigger) is a known annoyance; disabling it would need a custom Popup-based menu. Accepted — not worth it.
 - Residual text-rendering blur in WPF-UI–themed body text. All standard WPF fixes are applied; further improvement would need restyling individual controls. Living with it.
-- Don't put the tray tooltip back on the shell `szTip` (bare `ToolTipText`): it is suppressed under `NOTIFYICON_VERSION_4` and the shell stops rendering it once the process has no foreground window, so the hover shows nothing. The tray owns a WPF `TrayToolTip`, opened from the icon's mouse-move messages.
+- Don't put the tray tooltip back on the shell `szTip` (bare `ToolTipText`): its popup notifications stall once the process has no foreground window (the icon keeps getting mouse moves, `NIN_POPUPOPEN` stops), so the app-drawn `TrayToolTip` is opened from those moves.
