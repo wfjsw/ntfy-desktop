@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -18,7 +19,8 @@ namespace NtfyDesktop.Features.Connections;
 // Catch-up: the connection resumes with the OLDEST non-null `since` among its members, so
 // no member can miss a gap covered by another. Per-topic cursors stay independent: each
 // delivered topic's own cursor advances from the message it just inserted (INSERT-OR-IGNORE
-// makes the overlap harmless).
+// makes the overlap harmless). A subscription with no cursor at all falls back to a fixed
+// 12-hour window so a fresh topic still shows the server's recent cache.
 //
 // Status is shared (one socket): every transition fans out to all member topics. A
 // topic-specific server error maps to that topic alone when the error body names it;
@@ -91,7 +93,10 @@ public sealed class TopicConnection(
         if (!_runTask.IsCompleted) return Task.CompletedTask;
 
         _cts = new();
-        _runTask = RunAsync(_cts.Token);
+        // Off the caller's context: Start() runs on the dispatcher, and a socket loop
+        // started there resumes every await on it — reads then queue behind UI work
+        // (observed 10–30 s per chunk while the window builds, vs 25 ms from the pool).
+        _runTask = Task.Run(() => RunAsync(_cts.Token));
         return Task.CompletedTask;
     }
 
@@ -140,8 +145,22 @@ public sealed class TopicConnection(
         foreach (var member in members) _topicErrors[member.TopicId] = message;
     }
 
+    // A brand-new subscription (no cursor yet) still asks for the recent cache, the way the
+    // ntfy web client does: `since=<now - 12h>`, matching the server's default cache window.
+    // The value also marks the replay as backlog (see ProcessRawMessage), so those messages
+    // land in history without toasting.
+    private const int CatchUpHours = 12;
+
+    // Start of the catch-up window. Also the baseline a brand-new topic's cursor is seeded
+    // with (ConnectionManager), so its first subscribe replays the cached half-day.
+    internal static long DefaultCatchUpUnix() =>
+        DateTimeOffset.UtcNow.AddHours(-CatchUpHours).ToUnixTimeSeconds();
+
+    internal static string DefaultCatchUpSince() =>
+        DefaultCatchUpUnix().ToString(CultureInfo.InvariantCulture);
+
     // `since=` for this attempt: the oldest non-null member cursor. Null when every member
-    // is cursorless (fresh live subscription, no backfill).
+    // is cursorless (fresh subscription — the caller falls back to the catch-up window).
     private string? OldestSince()
     {
         string? oldest = null;
@@ -176,7 +195,8 @@ public sealed class TopicConnection(
                 // (re-read each attempt). Capture the attempt start just before
                 // connecting: any replayed message timestamped before this instant is
                 // backlog, not a live publish.
-                _resumedSince = OldestSince();
+                _resumedSince = OldestSince() ?? DefaultCatchUpSince();
+                App.Trace($"subscribe since={_resumedSince}");
                 _connectStartedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
                 switch (getTransport())
@@ -198,6 +218,7 @@ public sealed class TopicConnection(
             }
             catch (Exception ex)
             {
+                App.Trace($"subscribe error: {ex.Message}");
                 SetErrors((ex as SubscribeException)?.TopicName, ex.Message);
             }
 
@@ -268,7 +289,8 @@ public sealed class TopicConnection(
 
         while (!ct.IsCancellationRequested)
         {
-            _resumedSince = OldestSince();
+            _resumedSince = OldestSince() ?? DefaultCatchUpSince();
+            App.Trace($"subscribe since={_resumedSince} (poll)");
 
             using var request = BuildHttpRequest(_resumedSince, poll: true);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -364,6 +386,7 @@ public sealed class TopicConnection(
             // ntfy sends no live/replay delimiter over the connection, so we bound
             // it by time — same approach as the ntfy web client.
             var isBackfill = _resumedSince is not null && msg.Time < _connectStartedUnix;
+            if (isBackfill) App.Trace($"backfill {msg.Id}");
             var incoming = new IncomingMessage(msg, isBackfill);
 
             // Route by topic name. A message with no topic falls back to every member
@@ -391,7 +414,7 @@ public sealed class TopicConnection(
 
         var query = poll ? "poll=1" : "";
         if (!string.IsNullOrEmpty(since))
-            query += (query.Length == 0 ? "?" : "&") + "since=" + Uri.EscapeDataString(since);
+            query += (query.Length == 0 ? "" : "&") + "since=" + Uri.EscapeDataString(since);
 
         var uri = new Uri($"{server}/{TopicsPath}/json{(query.Length == 0 ? "" : "?" + query)}");
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -413,9 +436,9 @@ public sealed class TopicConnection(
             .Replace("https://", "wss://", StringComparison.OrdinalIgnoreCase)
             .Replace("http://", "ws://", StringComparison.OrdinalIgnoreCase);
 
-        // With `since=<message-id>` ntfy replays cached messages after that id, then
-        // streams live on the same socket. Omitted when no member has a cursor so a
-        // brand-new subscription doesn't pull the server's whole cache.
+        // With `since=<timestamp or id>` ntfy replays the cache from there, then streams
+        // live on the same socket. Never omitted: a fresh subscription carries the catch-up
+        // window, which the server bounds by its own cache duration.
         var query = string.IsNullOrEmpty(since) ? "" : $"?since={Uri.EscapeDataString(since)}";
         return new Uri($"{wsServer}/{TopicsPath}/ws{query}");
     }

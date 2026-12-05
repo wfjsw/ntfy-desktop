@@ -140,7 +140,14 @@ public class AppSettings
 
     public ServerConfig DefaultServer => GetServer(DefaultServerId) ?? Servers[0];
 
-    public TopicSettings? GetTopicById(Guid id) => Topics.FirstOrDefault(t => t.Id == id);
+    // Lookups also run from the socket pool now, while Topics is mutated on the UI
+    // thread; List's enumerator throws on a concurrent write, CopyTo does not.
+    public TopicSettings? GetTopicById(Guid id)
+    {
+        foreach (var topic in Topics.ToArray())
+            if (topic.Id == id) return topic;
+        return null;
+    }
 
     /// <summary>
     /// Removes a server and cascade-removes all of its topics. If the removed server

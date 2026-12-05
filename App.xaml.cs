@@ -163,6 +163,18 @@ public partial class App : Application
 
         _host.Services.UseMessaging();
 
+#if DEBUG
+        // Dev aid: NTFY_REWIND=1 rewinds the catch-up cursors so the next connect replays the
+        // server cache, letting the history catch-up path be exercised on demand.
+        if (Environment.GetEnvironmentVariable("NTFY_REWIND") == "1")
+        {
+            _host.Services.GetRequiredService<HistoryRepository>()
+                .DevRewindCursors(_host.Services.GetRequiredService<AppSettings>().Topics.Select(t => t.Id),
+                    DateTimeOffset.UtcNow.AddHours(-12).ToUnixTimeSeconds());
+            Trace("cursors rewound");
+        }
+#endif
+
         await _host.StartAsync();
         Trace("host started");
 

@@ -266,11 +266,12 @@ public sealed class ConnectionManager : IAsyncDisposable
         var server = _settings.GetServer(key.ServerId);
         if (server is null) return; // orphaned topic (server removed) — skip silently
 
-        // Prime a baseline per topic so it is never cursorless on a future reconnect
-        // (which would skip catch-up). No-ops if it already has a cursor — never rewinds.
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // Prime a baseline per topic at the start of the catch-up window, so its first
+        // subscribe replays the cached backlog instead of starting live (and a future
+        // reconnect is caught too). No-ops if it already has a cursor — never rewinds.
+        var baseline = TopicConnection.DefaultCatchUpUnix();
         foreach (var topic in topics)
-            _history.EnsureCursor(topic.Id, now);
+            _history.EnsureCursor(topic.Id, baseline);
 
         var members = topics
             .Select(topic => new TopicConnectionMember(topic.Id, topic.Name, () => _history.GetSinceValue(topic.Id)))

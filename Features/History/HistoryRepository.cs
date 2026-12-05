@@ -234,8 +234,9 @@ public class HistoryRepository
     /// Establishes a baseline catch-up cursor for a topic if it doesn't have one yet, so a
     /// topic is never cursorless on a reconnect (which would mean no <c>since=</c>, hence no
     /// catch-up). No-ops when a cursor already exists — never rewinds. Called at subscribe
-    /// time with "now": a brand-new topic gets no backlog on its first connect, but every
-    /// gap after that is caught.
+    /// time with the start of the catch-up window (<c>TopicConnection.DefaultCatchUpUnix</c>,
+    /// now − 12 h): a brand-new topic replays that bounded backlog, and every gap after
+    /// that is caught.
     /// </summary>
     public void EnsureCursor(Guid topicId, long time)
     {
