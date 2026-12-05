@@ -47,3 +47,27 @@ public class ServerEditorViewModelTests
         Assert.True(viewModel.SyncSubscriptions);
     }
 }
+
+public class ServerRowVmTests
+{
+    [Fact]
+    public void Summary_ShowsProtocolAndSyncState()
+    {
+        var server = new ServerConfig { Url = "https://ntfy.example.com", DefaultTransport = TopicTransport.Polling };
+        server.SetAccessToken("token");
+
+        var row = new NtfyDesktop.Features.Settings.ServerRowVm(server, IsDefault: false);
+
+        Assert.Equal("https://ntfy.example.com · Polling · syncing", row.Summary);
+    }
+
+    [Fact]
+    public void Summary_SaysNoSyncWithoutCredentials()
+    {
+        var server = new ServerConfig { Url = "https://ntfy.example.com" };
+
+        var row = new NtfyDesktop.Features.Settings.ServerRowVm(server, IsDefault: false);
+
+        Assert.EndsWith("· WebSocket · no account sync", row.Summary);
+    }
+}
