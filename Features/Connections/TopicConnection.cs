@@ -46,6 +46,10 @@ public sealed class TopicConnection(
     private string? _resumedSince;
     private long _connectStartedUnix;
 
+    // Members whose cursor was still a seeded baseline when this attempt started — their
+    // replay is initial history and must not count toward the "while you were away" summary.
+    private HashSet<Guid> _seedMembers = [];
+
     private CancellationTokenSource _cts = new();
     private Task _runTask = Task.CompletedTask;
     private volatile TopicConnectionStatus _status = TopicConnectionStatus.Disconnected;
@@ -181,6 +185,11 @@ public sealed class TopicConnection(
         return oldest;
     }
 
+    // Snapshot of members still on a seeded baseline; taken per attempt because the cursor
+    // advances to a real id as soon as anything is stored.
+    private HashSet<Guid> SeededMembers() =>
+        members.Where(m => m.IsSeeded?.Invoke() == true).Select(m => m.TopicId).ToHashSet();
+
     private async Task RunAsync(CancellationToken ct)
     {
         var backoffIndex = 0;
@@ -192,10 +201,11 @@ public sealed class TopicConnection(
             try
             {
                 // Resume from the oldest acknowledged message across the member set
-                // (re-read each attempt). Capture the attempt start just before
-                // connecting: any replayed message timestamped before this instant is
-                // backlog, not a live publish.
+                // (re-read each attempt). _connectStartedUnix starts at the request time and
+                // is replaced by the server's own stamp off the open event: anything older
+                // than that instant is replay, not a live publish (see ProcessRawMessage).
                 _resumedSince = OldestSince() ?? DefaultCatchUpSince();
+                _seedMembers = SeededMembers();
                 App.Trace($"subscribe since={_resumedSince}");
                 _connectStartedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -290,6 +300,7 @@ public sealed class TopicConnection(
         while (!ct.IsCancellationRequested)
         {
             _resumedSince = OldestSince() ?? DefaultCatchUpSince();
+            _seedMembers = SeededMembers();
             App.Trace($"subscribe since={_resumedSince} (poll)");
 
             using var request = BuildHttpRequest(_resumedSince, poll: true);
@@ -379,7 +390,18 @@ public sealed class TopicConnection(
         try
         {
             var msg = JsonSerializer.Deserialize<NtfyMessage>(json);
-            if (msg?.Event != "message") return;
+            if (msg is null) return;
+
+            // The open event carries the server's own clock at connect. Bound the replay by
+            // it rather than by ours: with the server 13 s ahead, a pre-connect replay read
+            // as "live" and toasted. This stamp and the message times share one clock.
+            if (msg.Event == "open")
+            {
+                _connectStartedUnix = msg.Time;
+                return;
+            }
+
+            if (msg.Event != "message") return;
 
             // Backlog only exists when we resumed with `since`; then anything
             // published before this connect attempt is replayed history, not live.
@@ -394,12 +416,16 @@ public sealed class TopicConnection(
             if (string.IsNullOrEmpty(msg.Topic))
             {
                 foreach (var member in members)
-                    MessageReceived?.Invoke(this, incoming with { TopicId = member.TopicId });
+                    MessageReceived?.Invoke(this, incoming with
+                    {
+                        TopicId = member.TopicId,
+                        IsSeed = _seedMembers.Contains(member.TopicId),
+                    });
             }
             else if (_byName.TryGetValue(msg.Topic, out var ids))
             {
                 foreach (var id in ids)
-                    MessageReceived?.Invoke(this, incoming with { TopicId = id });
+                    MessageReceived?.Invoke(this, incoming with { TopicId = id, IsSeed = _seedMembers.Contains(id) });
             }
         }
         catch { /* malformed JSON — ignore */ }
@@ -408,15 +434,22 @@ public sealed class TopicConnection(
     private string TopicsPath =>
         string.Join(",", members.Select(m => Uri.EscapeDataString(m.TopicName)));
 
-    private HttpRequestMessage BuildHttpRequest(string? since, bool poll)
+    // `/…/json` path plus query. Exactly one `?`: the subscribe URL once doubled it, so the
+    // server saw a parameter named `?since` and dropped every replay on this transport.
+    internal static string StreamPath(string topicsPath, string? since, bool poll)
     {
-        var server = getServerUrl().TrimEnd('/');
-
         var query = poll ? "poll=1" : "";
         if (!string.IsNullOrEmpty(since))
             query += (query.Length == 0 ? "" : "&") + "since=" + Uri.EscapeDataString(since);
 
-        var uri = new Uri($"{server}/{TopicsPath}/json{(query.Length == 0 ? "" : "?" + query)}");
+        return $"/{topicsPath}/json{(query.Length == 0 ? "" : "?" + query)}";
+    }
+
+    private HttpRequestMessage BuildHttpRequest(string? since, bool poll)
+    {
+        var server = getServerUrl().TrimEnd('/');
+
+        var uri = new Uri(server + StreamPath(TopicsPath, since, poll));
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
         request.Headers.Accept.ParseAdd("application/x-ndjson");
 
@@ -475,16 +508,21 @@ public sealed class TopicConnection(
 
 // One topic carried by a multiplexed connection. GetSince reads that topic's own durable
 // cursor; the connection always resumes from the oldest one across its members.
-public sealed record TopicConnectionMember(Guid TopicId, string TopicName, Func<string?> GetSince);
+// IsSeeded reports whether the member's cursor is still the seeded window baseline (nothing
+// stored for it yet) — its replay is first-time history, not a gap the user was away for.
+public sealed record TopicConnectionMember(Guid TopicId, string TopicName, Func<string?> GetSince,
+    Func<bool>? IsSeeded = null);
 
 // A per-topic status transition (shared connection state fanned out per member) with the
 // error attributable to that member, if any.
 public sealed record TopicConnectionStateChange(Guid TopicId, TopicConnectionStatus Status, string? LastError);
 
 // A message received off a topic subscription. IsBackfill = replayed from the server's
-// cache via `since=` (a missed message), as opposed to a live publish. TopicId is the
-// configured topic the message was routed to.
+// cache via `since=` (a missed message), as opposed to a live publish. IsSeed narrows that
+// to the topic's initial history window (cursor never advanced), shown in the feed without
+// counting as a "while you were away" gap. TopicId is the configured topic it routed to.
 public sealed record IncomingMessage(NtfyMessage Message, bool IsBackfill)
 {
     public Guid TopicId { get; init; }
+    public bool IsSeed { get; init; }
 }

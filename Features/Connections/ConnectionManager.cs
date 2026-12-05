@@ -274,7 +274,8 @@ public sealed class ConnectionManager : IAsyncDisposable
             _history.EnsureCursor(topic.Id, baseline);
 
         var members = topics
-            .Select(topic => new TopicConnectionMember(topic.Id, topic.Name, () => _history.GetSinceValue(topic.Id)))
+            .Select(topic => new TopicConnectionMember(topic.Id, topic.Name,
+                () => _history.GetSinceValue(topic.Id), () => _history.IsCursorSeeded(topic.Id)))
             .ToList();
 
         var conn = new TopicConnection(
@@ -343,8 +344,8 @@ public sealed class ConnectionManager : IAsyncDisposable
         if (verdict.DismissMessageId is { } dismissId)
             _history.SuppressMessage(dismissId);
 
-        new NtfyMessageReceived(incoming.Message, topicId, incoming.IsBackfill, verdict.SuppressToast)
-            .PublishAsync();
+        new NtfyMessageReceived(incoming.Message, topicId, incoming.IsBackfill, verdict.SuppressToast,
+            incoming.IsSeed).PublishAsync();
     }
 
     // Resume the connections regardless of notification-pause state — subscriptions

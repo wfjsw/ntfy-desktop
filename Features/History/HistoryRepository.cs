@@ -304,6 +304,18 @@ public class HistoryRepository
         return result is null or DBNull ? null : Convert.ToInt64(result).ToString(CultureInfo.InvariantCulture);
     }
 
+    // Whether a topic's cursor is still the seeded window baseline (empty cursor id, nothing
+    // stored yet). A replay while true is first-time history, not a gap the user was away
+    // for, so it stays out of the "while you were away" summary.
+    public bool IsCursorSeeded(Guid topicId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM topic_cursor WHERE topic_id = @id AND message_id = ''";
+        cmd.Parameters.AddWithValue("@id", topicId.ToString());
+        return cmd.ExecuteScalar() is not null;
+    }
+
 #if DEBUG
     /// <summary>
     /// Dev/test aid: force the catch-up cursor of each given topic back to <paramref name="time"/>

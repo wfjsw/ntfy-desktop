@@ -62,11 +62,19 @@ public class ShowToastNotification(
         if (DropMessage(message, eventModel.TopicId))
             return Task.CompletedTask;
 
-        // Backfilled (catch-up) messages don't each pop a toast — they're coalesced into
-        // a single "N messages while you were away" summary, so a reconnect that replays
-        // a backlog doesn't spray one toast per missed message.
+        App.Trace(eventModel.IsBackfill
+            ? (eventModel.IsSeed ? "toast: seed skip" : "toast: summary")
+            : "toast: live");
+
+        // Backfilled (catch-up) messages don't each pop a toast — a real reconnect gap is
+        // coalesced into a single "N messages while you were away" summary. A topic's
+        // initial history window is not a gap (it was never subscribed here), so it stays
+        // silent too: the rows are already visible in the feed.
         if (eventModel.IsBackfill)
-            summary.Record(eventModel.TopicId);
+        {
+            if (!eventModel.IsSeed)
+                summary.Record(eventModel.TopicId);
+        }
         else
             toaster.Show(message, eventModel.TopicId, gate.AreToastsSilenced);
 
