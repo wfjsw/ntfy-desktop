@@ -56,6 +56,13 @@ public partial class MainWindow
     
     private IconBadge? _allTopicsBadge;
 
+    // The rail's fixed entries, built with the rest of it after the first paint instead of
+    // being parsed by the constructor.
+    private NavigationViewItem AllTopicsItem = null!;
+    private NavigationViewItem AddTopicItem = null!;
+    private NavigationViewItemSeparator TopicsSeparator = null!;
+    private SymbolIcon AllTopicsIcon = null!;
+
     // Rail drag-and-drop state. Payload is a Guid (topic id) or a string (group name).
     private Point _dragStartPoint;
     private object? _dragCandidate;   // armed on mouse-down, promoted past the threshold
@@ -206,17 +213,10 @@ public partial class MainWindow
 
         ApplyPersistedPlacement();
 
-        // Right-click "All topics" → Mark all read. Populated on open so it can disable
-        // itself when there's nothing unread.
-        var allTopicsMenu = new ContextMenu();
-        AllTopicsItem.ContextMenu = allTopicsMenu;
-        AllTopicsItem.ContextMenuOpening += (_, _) => PopulateAllTopicsContextMenu(allTopicsMenu);
-
         // Navigation guard for the Settings page (prompt on unsaved changes).
         RootNavigation.Navigating += OnNavigationViewNavigating;
         RootNavigation.Navigated  += OnNavigationViewNavigated;
 
-        SystemThemeWatcher.Watch(this);
         App.Trace("ctor done");
     }
 
@@ -240,11 +240,50 @@ public partial class MainWindow
         await Dispatcher.Yield(DispatcherPriority.Render);
         if (_closing || !IsLoaded) return;
         BuildInitialUi();
+        // Applying the theme walks the window tree; keep that off the show's critical path.
+        SystemThemeWatcher.Watch(this);
+    }
+
+    // The rail's fixed entries, built once with the rest of the rail after the first paint.
+    // They used to be window XAML, which the constructor parsed on the show's critical path.
+    private void BuildStaticRail()
+    {
+        AllTopicsIcon = new SymbolIcon { Symbol = SymbolRegular.Mail24 };
+        AllTopicsItem = new NavigationViewItem
+        {
+            Content = "All topics",
+            TargetPageType = typeof(FeedPage),
+            Tag = string.Empty,
+            Icon = AllTopicsIcon,
+        };
+
+        // Right-click "All topics" → Mark all read. Populated on open so it can disable
+        // itself when there's nothing unread.
+        var allTopicsMenu = new ContextMenu();
+        AllTopicsItem.ContextMenu = allTopicsMenu;
+        AllTopicsItem.ContextMenuOpening += (_, _) => PopulateAllTopicsContextMenu(allTopicsMenu);
+
+        // "Add topic" is an action item: no TargetPageType, the handler opens the editor
+        // dialog and restores the prior selection.
+        AddTopicItem = new NavigationViewItem
+        {
+            Content = "Add topic",
+            HorizontalContentAlignment = HorizontalAlignment.Right,
+            Icon = new SymbolIcon { Symbol = SymbolRegular.Add24 },
+        };
+        AddTopicItem.Click += OnAddTopicNavClicked;
+
+        TopicsSeparator = new NavigationViewItemSeparator();
+
+        RootNavigation.MenuItems.Add(AllTopicsItem);
+        RootNavigation.MenuItems.Add(AddTopicItem);
+        RootNavigation.MenuItems.Add(TopicsSeparator);
     }
 
     private void BuildInitialUi()
     {
         App.Trace("initial-ui in");
+        BuildStaticRail();
         _allTopicsBadge = new IconBadge(AllTopicsIcon);
         App.Trace("first-loaded badge");
 

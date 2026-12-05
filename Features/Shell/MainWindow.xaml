@@ -168,27 +168,9 @@
                            Transition="None"
                            TransitionDuration="0"
                            SelectionChanged="OnNavigationSelectionChanged">
-            <ui:NavigationView.MenuItems>
-                <ui:NavigationViewItem x:Name="AllTopicsItem"
-                                       Content="All topics"
-                                       TargetPageType="{x:Type feed:FeedPage}"
-                                       Tag="">
-                    <ui:NavigationViewItem.Icon>
-                        <ui:SymbolIcon x:Name="AllTopicsIcon" Symbol="Mail24" />
-                    </ui:NavigationViewItem.Icon>
-                </ui:NavigationViewItem>
-                <!-- "Add topic" action item. No TargetPageType — Click handler
-                     opens the editor dialog and restores the prior selection. -->
-                <ui:NavigationViewItem x:Name="AddTopicItem"
-                                       Content="Add topic"
-                                       HorizontalContentAlignment="Right"
-                                       Click="OnAddTopicNavClicked">
-                    <ui:NavigationViewItem.Icon>
-                        <ui:SymbolIcon Symbol="Add24" />
-                    </ui:NavigationViewItem.Icon>
-                </ui:NavigationViewItem>
-                <ui:NavigationViewItemSeparator x:Name="TopicsSeparator" />
-            </ui:NavigationView.MenuItems>
+            <!-- The rail's static entries are built in BuildStaticRail, one paint after the
+                 window is up: fewer controls to parse and template inside the constructor. -->
+            <ui:NavigationView.MenuItems />
 
             <ui:NavigationView.FooterMenuItems>
                 <ui:NavigationViewItem Content="Connections"
