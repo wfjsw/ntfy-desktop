@@ -3,8 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Threading;
+using System.Runtime.InteropServices;
 using H.NotifyIcon;
 using H.NotifyIcon.Core;
 using NtfyDesktop.Features.Connections;
@@ -60,7 +60,8 @@ internal sealed class TrayIconHost : IDisposable
             NoLeftClickDelay = true,
         };
         _icon.TrayIcon.UseStandardTooltip = false;
-        _icon.TrayRightMouseUp += (_, _) => ShowMenu();
+        _icon.TrayRightMouseUp += (_, _) =>
+            Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, ShowMenu);
         _icon.TrayIcon.MessageWindow.MouseEventReceived += (_, e) => OnTrayMouse(e.MouseEvent);
         _icon.TrayIcon.MessageWindow.ChangeToolTipStateRequest += (_, e) =>
         {
@@ -166,13 +167,13 @@ internal sealed class TrayIconHost : IDisposable
     {
         App.Trace("tray right-up");
 
-        // Prefer the tray's hidden window (proper foreground semantics); the main window
-        // works too, and the visual source is null while the icon is not yet realized.
-        var owner = PresentationSource.FromVisual(_icon) is HwndSource source
-            ? source.Handle
-            : Application.Current.MainWindow is { } window
-                ? new WindowInteropHelper(window).Handle
-                : IntPtr.Zero;
+        // The popup needs a live owner window. The icon never sits in a visual tree (so
+        // PresentationSource is always null) and MainWindow's handle is 0 once the window
+        // is closed, which used to end the call with nothing shown. The foreground window
+        // (the shell window the click came through) is the right owner; the tray's
+        // message-only window is a fallback, though it cannot take the foreground itself.
+        var owner = _icon.TrayIcon.WindowHandle;
+        if (owner == IntPtr.Zero) owner = GetForegroundWindow();
         if (owner == IntPtr.Zero)
         {
             App.Trace("tray menu: no owner window");
@@ -260,6 +261,9 @@ internal sealed class TrayIconHost : IDisposable
         _activeIcon?.Dispose();
         _menu.Dispose();
     }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 
     private sealed class RelayCommand(Action execute) : ICommand
     {

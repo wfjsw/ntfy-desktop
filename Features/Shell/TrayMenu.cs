@@ -76,6 +76,7 @@ internal sealed class TrayMenu : IDisposable
     {
         GetCursorPos(out var cursor);
         SetForegroundWindow(owner);
+        PostMessage(owner, WM_NULL, IntPtr.Zero, IntPtr.Zero);
         var chosen = TrackPopupMenuEx(_menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.X, cursor.Y, owner, IntPtr.Zero);
         // Without the null post the menu can stay up when the click lands outside it.
