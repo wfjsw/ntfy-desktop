@@ -1,4 +1,5 @@
 using System.Text;
+using NtfyDesktop.Domain;
 
 namespace NtfyDesktop.Features.Settings;
 
@@ -24,6 +25,15 @@ public sealed class ServerConfig
     public string Name { get; set; } = string.Empty;
 
     public string Url { get; set; } = "https://ntfy.sh";
+
+    /// <summary>Transport a new topic on this server starts with (the topic editor seeds it).</summary>
+    public TopicTransport DefaultTransport { get; set; } = TopicTransport.WebSocket;
+
+    /// <summary>
+    /// Mirror this server's topic list to the signed-in account, the way ntfy web does:
+    /// the account's list is the authority for membership. Only runs with credentials.
+    /// </summary>
+    public bool SyncSubscriptions { get; set; } = true;
 
     /// <summary>Which credential the server authenticates with. Defaults to token.</summary>
     public ServerAuthMethod AuthMethod { get; set; } = ServerAuthMethod.Token;
@@ -61,6 +71,9 @@ public sealed class ServerConfig
         var token = GetAccessToken();
         return string.IsNullOrEmpty(token) ? null : $"Bearer {token}";
     }
+
+    /// <summary>True when a usable credential is configured — account sync needs one.</summary>
+    public bool HasCredentials => GetAuthorizationHeader() is not null;
 
     /// <summary>Label for display: the friendly name if set, otherwise the host.</summary>
     public string DisplayLabel =>

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NtfyDesktop.Core.Messaging;
 using NtfyDesktop.Domain;
+using NtfyDesktop.Features.Accounts;
 using NtfyDesktop.Features.Connections;
 using NtfyDesktop.Features.History;
 using NtfyDesktop.Features.Rules.Ai;
@@ -23,6 +24,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly UpdateService _updates;
     private readonly ProviderPresets _providers;
     private readonly ModelCatalog _modelCatalog;
+    private readonly AccountSyncService _accounts;
 
     private bool _loading;
     private FormSnapshot _snapshot = FormSnapshot.Empty;
@@ -138,7 +140,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public SettingsViewModel(AppSettings settings, ConnectionManager connections,
         HistoryRepository history, UpdateService updates,
-        ProviderPresets providers, ModelCatalog modelCatalog)
+        ProviderPresets providers, ModelCatalog modelCatalog, AccountSyncService accounts)
     {
         _settings = settings;
         _connections = connections;
@@ -146,6 +148,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _updates = updates;
         _providers = providers;
         _modelCatalog = modelCatalog;
+        _accounts = accounts;
         Load();
     }
 
@@ -237,6 +240,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         // A rename changes the server's DisplayLabel (and an add changes the server
         // count), which the rail subtitle and the All-topics feed chip show — refresh.
         _ = new ServerDisplayChanged().PublishAsync();
+
+        // New credentials or a newly enabled sync: reconcile against the account now.
+        _ = _accounts.PullAllAsync();
 
         if (original is null)
             return; // brand-new server has no topics yet — nothing to (re)connect
@@ -487,5 +493,20 @@ public sealed record ServerRowVm(ServerConfig Server, bool IsDefault)
 {
     public string Name => Server.DisplayLabel;
     public string Url => Server.Url;
+
+    /// <summary>Row subtitle: URL, default protocol, and whether the account mirrors it.</summary>
+    public string Summary
+    {
+        get
+        {
+            var protocol = Server.DefaultTransport switch
+            {
+                TopicTransport.HttpStream => "HTTP stream",
+                TopicTransport.Polling => "Polling",
+                _ => "WebSocket",
+            };
+            return $"{Server.Url} · {protocol} · {(Server.SyncSubscriptions && Server.HasCredentials ? "syncing" : "no account sync")}";
+        }
+    }
 }
 

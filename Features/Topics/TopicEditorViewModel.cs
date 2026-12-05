@@ -52,11 +52,14 @@ public sealed partial class TopicEditorViewModel : ObservableObject
     {
         if (source is null)
         {
+            var server = servers.FirstOrDefault(s => s.Id == defaultServerId) ?? servers.FirstOrDefault();
             return new TopicEditorViewModel
             {
                 AvailableServers = servers,
                 AvailableGroups = groups,
-                SelectedServer = servers.FirstOrDefault(s => s.Id == defaultServerId) ?? servers.FirstOrDefault(),
+                SelectedServer = server,
+                // A new topic starts on that server's default protocol.
+                Transport = server?.DefaultTransport ?? TopicTransport.WebSocket,
             };
         }
 

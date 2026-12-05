@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using NtfyDesktop.Domain;
 
 namespace NtfyDesktop.Features.Settings.Dialogs;
 
@@ -28,15 +29,35 @@ public sealed partial class ServerEditorViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasInsecureCredentialsWarning))]
+    [NotifyPropertyChangedFor(nameof(HasCredentials))]
     private string _accessToken = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasInsecureCredentialsWarning))]
+    [NotifyPropertyChangedFor(nameof(HasCredentials))]
     private string _username = string.Empty;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasInsecureCredentialsWarning))]
+    [NotifyPropertyChangedFor(nameof(HasCredentials))]
     private string _password = string.Empty;
+
+    /// <summary>Protocol a new topic on this server starts with.</summary>
+    [ObservableProperty]
+    private TopicTransport _defaultTransport = TopicTransport.WebSocket;
+
+    /// <summary>Mirror this server's topics to the account (ntfy web compatible).</summary>
+    [ObservableProperty]
+    private bool _syncSubscriptions = true;
+
+    /// <summary>The protocols the default-transport choice offers.</summary>
+    public static readonly IReadOnlyList<TopicTransport> Transports =
+        [TopicTransport.WebSocket, TopicTransport.HttpStream, TopicTransport.Polling];
+
+    /// <summary>Account sync needs a credential, so the toggle only applies with one.</summary>
+    public bool HasCredentials => UsePassword
+        ? !string.IsNullOrEmpty(Username) && !string.IsNullOrEmpty(Password)
+        : !string.IsNullOrEmpty(AccessToken);
 
     partial void OnUseTokenChanged(bool value)
     {
@@ -91,6 +112,8 @@ public sealed partial class ServerEditorViewModel : ObservableObject
             AccessToken = source.GetAccessToken(),
             Username = source.Username,
             Password = source.GetPassword(),
+            DefaultTransport = source.DefaultTransport,
+            SyncSubscriptions = source.SyncSubscriptions,
         };
     }
 
@@ -103,6 +126,8 @@ public sealed partial class ServerEditorViewModel : ObservableObject
             Url = Url.Trim(),
             AuthMethod = UsePassword ? ServerAuthMethod.Password : ServerAuthMethod.Token,
             Username = Username.Trim(),
+            DefaultTransport = DefaultTransport,
+            SyncSubscriptions = SyncSubscriptions && HasCredentials,
         };
         server.SetAccessToken(AccessToken);
         server.SetPassword(Password);

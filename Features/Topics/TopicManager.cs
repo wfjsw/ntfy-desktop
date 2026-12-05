@@ -1,4 +1,5 @@
 using NtfyDesktop.Core.Messaging;
+using NtfyDesktop.Features.Accounts;
 using NtfyDesktop.Features.History;
 using NtfyDesktop.Features.Settings;
 using NtfyDesktop.Features.Topics.Events;
@@ -12,7 +13,8 @@ namespace NtfyDesktop.Features.Topics;
 public sealed class TopicManager(
     AppSettings settings,
     HistoryRepository history,
-    TopicArrangement topicArrangement)
+    TopicArrangement topicArrangement,
+    SubscriptionSyncQueue subscriptionSync)
 {
     public TopicArrangement Arrangement { get; } = topicArrangement;
 
@@ -46,9 +48,26 @@ public sealed class TopicManager(
         // the static type, so a base-typed `IEvent` variable would publish as
         // EventEnvelope<IEvent> and match no Subscribe<TopicAdded/TopicUpdated>.
         if (original is null)
+        {
             _ = new TopicAdded(edited).PublishAsync();
+            subscriptionSync.Added(edited);
+        }
         else
+        {
             _ = new TopicUpdated(edited).PublishAsync();
+
+            // The account keys a subscription by (base_url, topic), so a move to another
+            // server or topic name is a delete plus an add.
+            if (original.ServerId != edited.ServerId || !string.Equals(original.Name, edited.Name, StringComparison.Ordinal))
+            {
+                subscriptionSync.Removed(original);
+                subscriptionSync.Added(edited);
+            }
+            else if (!string.Equals(original.DisplayName, edited.DisplayName, StringComparison.Ordinal))
+            {
+                subscriptionSync.Updated(edited);
+            }
+        }
     }
 
     // Remove a topic. When deleteHistory is false the messages are kept and stay
@@ -56,6 +75,7 @@ public sealed class TopicManager(
     // purged by topic id.
     public void Remove(TopicSettings topic, bool deleteHistory)
     {
+        subscriptionSync.Removed(topic);
         settings.Topics.Remove(topic);
         Arrangement.SyncGroupOrder();
         settings.Save();

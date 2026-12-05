@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using NtfyDesktop.Core.Messaging;
+using NtfyDesktop.Features.Accounts;
 using NtfyDesktop.Features.Connections;
 using NtfyDesktop.Features.Compose;
 using NtfyDesktop.Features.Feed;
@@ -19,7 +20,8 @@ public static class AppCompositionExtensions
     public static void AddNtfyDesktop(this IServiceCollection services)
     {
         services.AddMessaging();
-        
+
+        services.AddAccounts();
         services.AddShell();
         services.AddNotifications();
         services.AddConnections();

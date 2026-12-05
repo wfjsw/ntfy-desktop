@@ -110,7 +110,7 @@
                                                               Text="Default" />
                                             </Border>
                                         </StackPanel>
-                                        <ui:TextBlock Style="{StaticResource RowDescription}" Text="{Binding Url}" />
+                                        <ui:TextBlock Style="{StaticResource RowDescription}" Text="{Binding Summary}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <ui:Button Appearance="Secondary"
