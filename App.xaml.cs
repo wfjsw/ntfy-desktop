@@ -88,6 +88,10 @@ public partial class App : Application
 
         _startMinimized = e.Args.Contains("--minimized", StringComparer.Ordinal);
 
+        // Autostart entries written by older builds lack the tray-only flag; fix them once
+        // so a sign-in start stays out of the way without the user re-toggling the setting.
+        StartupManager.NormalizeIfEnabled();
+
         // --data-path <dir> or --data-path=<dir>: override the default data folder.
         // Must be set before anything else so AppSettings + HistoryRepository pick it up.
         for (var i = 0; i < e.Args.Length; i++)
