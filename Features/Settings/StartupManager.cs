@@ -46,17 +46,18 @@ public static class StartupManager
     }
 
     /// <summary>
-    /// Rewrites an autostart entry that predates the tray-only flag. Older builds stored the
-    /// bare exe path, so those installs showed the window at every sign-in.
+    /// Adds the tray-only flag to an autostart entry that predates it. Older builds stored the
+    /// bare exe path, so those installs showed the window at every sign-in. The registered
+    /// path is kept as-is — a dev or Debug run must not repoint an installed autostart entry.
     /// </summary>
     public static void NormalizeIfEnabled()
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(REGISTRY_KEY);
+            using var key = Registry.CurrentUser.OpenSubKey(REGISTRY_KEY, writable: true);
             if (key?.GetValue(VALUE_NAME) is not string current) return;
             if (current.Contains(STARTUP_ARGUMENT, StringComparison.Ordinal)) return;
-            Apply(true);
+            key.SetValue(VALUE_NAME, current.TrimEnd() + " " + STARTUP_ARGUMENT);
         }
         catch { /* best-effort */ }
     }
