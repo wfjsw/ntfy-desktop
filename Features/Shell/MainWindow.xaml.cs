@@ -51,6 +51,7 @@ public partial class MainWindow
     private readonly EventBus _eventBus;
     private readonly Dictionary<Guid, RailItem> _railItems = new();
     private readonly Dictionary<string, IconBadge> _groupBadges = new();
+    private readonly Dictionary<string, int> _groupSums = new();
     private readonly Dictionary<string, NavigationViewItem> _groupFolders = new();
     
     private IconBadge? _allTopicsBadge;
@@ -132,6 +133,12 @@ public partial class MainWindow
 
         PreviewKeyDown += (_, e) =>
         {
+            if (e.Key == Key.F9)
+            {
+                (Application.Current as App)?.OpenTrayMenu();
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.N || Keyboard.Modifiers != ModifierKeys.Control) return;
             (Application.Current as App)?.ShowCompose();
             e.Handled = true;
@@ -558,20 +565,26 @@ public partial class MainWindow
         void OnExpandChanged(object? s, EventArgs e) => _topics.Arrangement.SetGroupCollapsed(groupName, !folder.IsExpanded);
     }
 
-    // Pushes current unread counts onto the rail badges. Cheap (in-memory counts);
-    // safe to call after any rebuild or on every tracker change.
+    // Pushes current unread counts onto the rail badges. Safe to call after any rebuild or
+    // on every tracker change: the group sums are one pass over the topics rather than a
+    // Where+Sum per group, which matters because this runs on every unread change.
     private void RefreshBadges()
     {
         _allTopicsBadge?.Set(_unread.Total);
-        
+
         foreach (var (id, rail) in _railItems)
             rail.Badge.Set(_unread.CountFor(id));
-        
-        // Folder badge = sum of unread across the group's topics.
+
+        _groupSums.Clear();
+        foreach (var topic in _settings.Topics)
+        {
+            var group = topic.GroupName?.Trim();
+            if (string.IsNullOrEmpty(group)) continue;
+            var count = _unread.CountFor(topic.Id);
+            _groupSums[group] = (_groupSums.TryGetValue(group, out var sum) ? sum : 0) + count;
+        }
         foreach (var (group, badge) in _groupBadges)
-            badge.Set(_settings.Topics
-                .Where(t => string.Equals(t.GroupName?.Trim(), group, StringComparison.Ordinal))
-                .Sum(t => _unread.CountFor(t.Id)));
+            badge.Set(_groupSums.TryGetValue(group, out var sum) ? sum : 0);
     }
     
     private RailItem BuildRailItem(TopicSettings topic)

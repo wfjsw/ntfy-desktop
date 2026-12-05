@@ -1,8 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using H.NotifyIcon;
 using NtfyDesktop.Features.Connections;
@@ -14,11 +13,13 @@ namespace NtfyDesktop.Features.Shell;
 // connection status (green / amber / red), so health reads at a glance without
 // opening the window. Pause is independent — it doesn't change the icon (sockets
 // aren't unhealthy when paused); it only flips the menu item label and tooltip.
+//
+// The menu is a native popup (TrayMenu), not a WPF ContextMenu: see that class.
 internal sealed class TrayIconHost : IDisposable
 {
+    private readonly App _app;
     private readonly TaskbarIcon _icon;
-    private readonly MenuItem _pauseItem;
-    private readonly ContextMenu _menu;
+    private readonly TrayMenu _menu;
 
     // The icon currently handed to the tray. H.NotifyIcon disposes the icon it's
     // given when a new one replaces it, so we hand it a *fresh* icon each render
@@ -31,71 +32,32 @@ internal sealed class TrayIconHost : IDisposable
     private DateTimeOffset? _snoozeUntil;
     private bool _focusAssist;
 
-    private readonly MenuItem _snoozeMenu;
-    private readonly MenuItem _snoozeOff;
-
     public TrayIconHost(App app)
     {
-        _pauseItem = new MenuItem
-        {
-            Header = "Pause notifications",
-            Command = new RelayCommand(app.TogglePause),
-        };
+        _app = app;
+        _menu = new TrayMenu(app.UpdatesSupported);
 
-        _snoozeOff = new MenuItem
-        {
-            Header = "Off",
-            Command = new RelayCommand(app.UnsnoozeAll),
-        };
-
-        _snoozeMenu = new MenuItem { Header = "Snooze" };
-        _snoozeMenu.Items.Add(_snoozeOff);
-        _snoozeMenu.Items.Add(new MenuItem
-        {
-            Header = "For 1 hour",
-            Command = new RelayCommand(() => app.SnoozeAll(TimeSpan.FromHours(1))),
-        });
-        _snoozeMenu.Items.Add(new MenuItem
-        {
-            Header = "For 8 hours",
-            Command = new RelayCommand(() => app.SnoozeAll(TimeSpan.FromHours(8))),
-        });
-        _snoozeMenu.Items.Add(new MenuItem
-        {
-            Header = "Until tomorrow",
-            Command = new RelayCommand(app.SnoozeAllUntilTomorrow),
-        });
-
-        _menu = BuildContextMenu(app, _pauseItem, _snoozeMenu);
         _icon = new TaskbarIcon
         {
             ToolTipText = App.NAME,
-            ContextMenu = _menu,
             LeftClickCommand = new RelayCommand(app.ShowMainWindow),
             NoLeftClickDelay = true,
         };
 
         Render();
         _icon.ForceCreate();
-        _icon.TrayRightMouseUp += (_, _) => App.Trace("tray right-up");
+        _icon.TrayRightMouseUp += (_, _) => ShowMenu();
 
-        // The first open physically creates the popup and instantiates every MenuItem
-        // template (WPF-UI styles) — that is the delay the user sees on the first
-        // right-click. Pay it now, off-screen, while nothing is waiting on it.
-        Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, PrewarmMenu);
+        // NTFY_OPEN_MENU=1 opens the menu once shortly after start. The icon usually sits
+        // in the tray overflow, which makes it awkward to hit from a script.
+        if (Environment.GetEnvironmentVariable("NTFY_OPEN_MENU") == "1")
+            _ = OpenMenuSoonAsync();
     }
 
-    private void PrewarmMenu()
+    private async Task OpenMenuSoonAsync()
     {
-        var started = Stopwatch.StartNew();
-        _menu.Placement = PlacementMode.AbsolutePoint;
-        _menu.HorizontalOffset = -12000;
-        _menu.VerticalOffset = -12000;
-        _menu.IsOpen = true;
-        _menu.IsOpen = false;
-        _menu.ClearValue(ContextMenu.HorizontalOffsetProperty);
-        _menu.ClearValue(ContextMenu.VerticalOffsetProperty);
-        App.Trace($"tray menu prewarmed in {started.ElapsedMilliseconds}ms");
+        await Task.Delay(5000).ConfigureAwait(true);
+        ShowMenu();
     }
 
     public void SetConnectionStatus(ConnectionStatus status)
@@ -133,6 +95,49 @@ internal sealed class TrayIconHost : IDisposable
         Render();
     }
 
+    internal void ShowMenu()
+    {
+        App.Trace("tray right-up");
+
+        // Prefer the tray's hidden window (proper foreground semantics); the main window
+        // works too, and the visual source is null while the icon is not yet realized.
+        var owner = PresentationSource.FromVisual(_icon) is HwndSource source
+            ? source.Handle
+            : Application.Current.MainWindow is { } window
+                ? new WindowInteropHelper(window).Handle
+                : IntPtr.Zero;
+        if (owner == IntPtr.Zero)
+        {
+            App.Trace("tray menu: no owner window");
+            return;
+        }
+
+        var command = _menu.Show(owner);
+        App.Trace($"tray menu {command}");
+        if (command == TrayMenu.Command.None) return;
+
+        // Deferred so the menu has torn down before a command (Show/Quit) takes over.
+        Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Dispatch(command));
+    }
+
+    private void Dispatch(TrayMenu.Command command)
+    {
+        switch (command)
+        {
+            case TrayMenu.Command.Show:            _app.ShowMainWindow(); break;
+            case TrayMenu.Command.Compose:         _app.ShowCompose(); break;
+            case TrayMenu.Command.Pause:           _app.TogglePause(); break;
+            case TrayMenu.Command.SnoozeOff:       _app.UnsnoozeAll(); break;
+            case TrayMenu.Command.SnoozeHour:      _app.SnoozeAll(TimeSpan.FromHours(1)); break;
+            case TrayMenu.Command.SnoozeEight:     _app.SnoozeAll(TimeSpan.FromHours(8)); break;
+            case TrayMenu.Command.SnoozeTomorrow:  _app.SnoozeAllUntilTomorrow(); break;
+            case TrayMenu.Command.DisconnectAll:   _app.DisconnectAllConnections(); break;
+            case TrayMenu.Command.ReconnectAll:    _app.ReconnectAllConnections(); break;
+            case TrayMenu.Command.CheckUpdates:    _app.CheckForUpdates(); break;
+            case TrayMenu.Command.Quit:            _app.QuitApp(); break;
+        }
+    }
+
     private void Render()
     {
         var (file, connectionWord) = _lastConnection switch
@@ -161,13 +166,12 @@ internal sealed class TrayIconHost : IDisposable
             _ => $"{App.NAME} — {connectionWord}{unreadWord}{focusWord}",
         };
 
-        _pauseItem.Header = _lastNotifications is NotificationStatus.Paused or NotificationStatus.Snoozed
-            ? "Resume notifications"
-            : "Pause notifications";
-        _snoozeMenu.Header = snoozed
-            ? $"Snoozed until {NotificationGate.FormatUntil(_snoozeUntil)}"
-            : "Snooze";
-        _snoozeOff.IsEnabled = snoozed;
+        _menu.Rebuild(
+            paused: _lastNotifications is NotificationStatus.Paused or NotificationStatus.Snoozed,
+            snoozed: snoozed,
+            snoozeLabel: snoozed
+                ? $"Snoozed until {NotificationGate.FormatUntil(_snoozeUntil)}"
+                : "Snooze");
     }
 
     private static System.Drawing.Icon LoadIcon(string fileName)
@@ -178,36 +182,11 @@ internal sealed class TrayIconHost : IDisposable
         return new System.Drawing.Icon(stream, new System.Drawing.Size(32, 32));
     }
 
-    private static ContextMenu BuildContextMenu(App app, MenuItem pauseItem, MenuItem snoozeMenu)
-    {
-        var menu = new ContextMenu();
-        menu.Opened += (_, _) => App.Trace("tray menu opened");
-        menu.Closed += (_, _) => App.Trace("tray menu closed");
-        menu.Items.Add(new MenuItem { Header = "Show", Command = new RelayCommand(app.ShowMainWindow) });
-        menu.Items.Add(new MenuItem { Header = "Compose…", Command = new RelayCommand(app.ShowCompose) });
-        menu.Items.Add(new Separator());
-        menu.Items.Add(pauseItem);
-        menu.Items.Add(snoozeMenu);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Header = "Disconnect all", Command = new RelayCommand(app.DisconnectAllConnections) });
-        menu.Items.Add(new MenuItem { Header = "Reconnect all",  Command = new RelayCommand(app.ReconnectAllConnections) });
-
-        // Manual update check — only when auto-update is operative (a Velopack install).
-        if (app.UpdatesSupported)
-        {
-            menu.Items.Add(new Separator());
-            menu.Items.Add(new MenuItem { Header = "Check for updates", Command = new RelayCommand(app.CheckForUpdates) });
-        }
-
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Header = "Quit", Command = new RelayCommand(app.QuitApp) });
-        return menu;
-    }
-
     public void Dispose()
     {
         _icon.Dispose();
         _activeIcon?.Dispose();
+        _menu.Dispose();
     }
 
     private sealed class RelayCommand(Action execute) : ICommand

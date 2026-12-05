@@ -424,6 +424,10 @@ public partial class App : Application
 
     public void ShowMainWindow() => ShowMainWindowCore(false);
 
+    // Same path the tray icon's right-click takes; F9 in the window hits it too, so the
+    // menu can be exercised without aiming at the (often overflowed) tray icon.
+    internal void OpenTrayMenu() => _trayIcon?.ShowMenu();
+
     public void ShowCompose()
     {
         var window = _host!.Services.GetRequiredService<ComposeWindow>();
