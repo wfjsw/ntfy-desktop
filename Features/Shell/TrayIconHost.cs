@@ -60,8 +60,7 @@ internal sealed class TrayIconHost : IDisposable
             NoLeftClickDelay = true,
         };
         _icon.TrayIcon.UseStandardTooltip = false;
-        _icon.TrayRightMouseUp += (_, _) =>
-            Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, ShowMenu);
+        _icon.TrayRightMouseUp += (_, _) => ShowMenu();
         _icon.TrayIcon.MessageWindow.MouseEventReceived += (_, e) => OnTrayMouse(e.MouseEvent);
         _icon.TrayIcon.MessageWindow.ChangeToolTipStateRequest += (_, e) =>
         {
@@ -167,22 +166,25 @@ internal sealed class TrayIconHost : IDisposable
     {
         App.Trace("tray right-up");
 
-        // The popup needs a live owner window. The icon never sits in a visual tree (so
-        // PresentationSource is always null) and MainWindow's handle is 0 once the window
-        // is closed, which used to end the call with nothing shown. The foreground window
-        // (the shell window the click came through) is the right owner; the tray's
-        // message-only window is a fallback, though it cannot take the foreground itself.
+        // The popup must be owned by a window of this thread. A foreground window belongs to
+        // Explorer and TrackPopupMenuEx rejects it at once (error 87); the icon's
+        // message-only window is ours and outlives the main window, whose handle is 0 once
+        // it closed (and PresentationSource.FromVisual is always null: the icon never
+        // enters a visual tree).
         var owner = _icon.TrayIcon.WindowHandle;
-        if (owner == IntPtr.Zero) owner = GetForegroundWindow();
         if (owner == IntPtr.Zero)
         {
             App.Trace("tray menu: no owner window");
             return;
         }
 
-        var command = _menu.Show(owner);
+        var (command, error) = _menu.Show(owner);
         App.Trace($"tray menu {command}");
-        if (command == TrayMenu.Command.None) return;
+        if (command == TrayMenu.Command.None)
+        {
+            App.Trace($"tray menu err {error}");
+            return;
+        }
 
         // Deferred so the menu has torn down before a command (Show/Quit) takes over.
         Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Dispatch(command));
@@ -261,9 +263,6 @@ internal sealed class TrayIconHost : IDisposable
         _activeIcon?.Dispose();
         _menu.Dispose();
     }
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
 
     private sealed class RelayCommand(Action execute) : ICommand
     {

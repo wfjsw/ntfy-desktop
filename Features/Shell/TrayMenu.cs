@@ -72,16 +72,21 @@ internal sealed class TrayMenu : IDisposable
     }
 
     // Shows the menu at screen coordinates and returns the chosen command (None if dismissed).
-    public Command Show(IntPtr owner)
+    public readonly record struct ShowResult(Command Command, int Error);
+
+    public ShowResult Show(IntPtr owner)
     {
         GetCursorPos(out var cursor);
         SetForegroundWindow(owner);
+        // Flush the click through the owner before tracking, or the first button message
+        // still in flight dismisses the menu.
         PostMessage(owner, WM_NULL, IntPtr.Zero, IntPtr.Zero);
         var chosen = TrackPopupMenuEx(_menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON, cursor.X, cursor.Y, owner, IntPtr.Zero);
-        // Without the null post the menu can stay up when the click lands outside it.
+        // Captured before the PostMessage below clobbers the thread error.
+        var error = Marshal.GetLastWin32Error();
         PostMessage(owner, WM_NULL, IntPtr.Zero, IntPtr.Zero);
-        return (Command)chosen;
+        return new((Command)chosen, error);
     }
 
     private void Append(Command id, string text) => AppendMenu(_menu, MF_STRING, (nuint)id, text);
@@ -125,7 +130,7 @@ internal sealed class TrayMenu : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool AppendMenu(IntPtr menu, uint flags, nuint id, string? text);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     private static extern uint TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr owner, IntPtr parameters);
 
     [DllImport("user32.dll")]
