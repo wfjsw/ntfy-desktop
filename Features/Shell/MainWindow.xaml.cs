@@ -88,6 +88,10 @@ public partial class MainWindow
     // Previous WindowState, so a Maximized→Normal drop can be traced to its caller.
     private WindowState _lastWindowState;
 
+    // Set in OnClosing: the post-paint build must not run for a window already going away
+    // (a minimized/autostart show closes it straight after Loaded).
+    private bool _closing;
+
     // WPF rejects ShowActivated=false while WindowState is Maximized. Drop to Normal
     // for an unfocused show and keep the state to restore afterwards.
     internal void PrepareUnfocusedShow()
@@ -220,11 +224,21 @@ public partial class MainWindow
     {
         App.Trace("first-loaded in");
         Loaded -= OnFirstLoaded;
+        _ = BuildAfterFirstPaintAsync();
+    }
 
-        // Build straight away rather than posting at Background: Background sits below
-        // Render, and the render pass that follows a show (plus the UIA subtree events it
-        // raises) can keep the queue busy for minutes on a loaded machine — a posted build
-        // never runs and the window stays empty. The extra cost here is one turn.
+    // The rail and the first navigation are the bulk of the start cost — a topic row is a
+    // WPF-UI control with a badge, glyphs, context menu and drag handlers, and navigating
+    // builds the whole FeedPage. Doing that inside Loaded keeps it on the show's critical
+    // path, so the window stays invisible until it is done. Run it one paint later instead,
+    // and skip it entirely when the window closed already (minimized/autostart show).
+    //
+    // Yield(Render) is what guarantees the paint happens first: Background and even Input
+    // are starved by the render and UIA traffic a show raises, Render work is the paint.
+    private async Task BuildAfterFirstPaintAsync()
+    {
+        await Dispatcher.Yield(DispatcherPriority.Render);
+        if (_closing || !IsLoaded) return;
         BuildInitialUi();
     }
 
@@ -1203,6 +1217,7 @@ public partial class MainWindow
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        _closing = true;
         // Close-to-tray: persist placement and let the window actually close so its
         // visual tree is released. App recreates it from these settings on the next show.
         CaptureWindowPlacement();
