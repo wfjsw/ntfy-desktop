@@ -17,11 +17,40 @@ public sealed class AccountSyncService(
     IUIDispatcher ui)
 {
     private readonly HashSet<Guid> _unsupported = new();
+    private static readonly TimeSpan _syncInterval = TimeSpan.FromMinutes(1);
+    private CancellationTokenSource? _periodicCts;
+    private bool _pulling;
+
+    // Starts a one-minute pull. Each tick simply calls PullAllAsync, which is guarded so a
+    // tick that lands while the previous pull (or a manual refresh) is still running waits.
+    public void Start()
+    {
+        if (_periodicCts is not null) return;
+        _periodicCts = new CancellationTokenSource();
+        _ = RunPeriodicAsync(_periodicCts.Token);
+    }
+
+    public void Stop() => _periodicCts?.Cancel();
+
+    private async Task RunPeriodicAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(_syncInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                await PullAllAsync(ct);
+        }
+        catch (OperationCanceledException) { }
+    }
 
     public async Task PullAllAsync(CancellationToken cancellationToken = default)
     {
-        foreach (var server in settings.Servers.ToList())
+        if (_pulling) return;
+        _pulling = true;
+        try
         {
+            foreach (var server in settings.Servers.ToList())
+            {
             if (!server.SyncSubscriptions || !server.HasCredentials || _unsupported.Contains(server.Id)) continue;
 
             App.Trace($"account sync: pulling {server.DisplayLabel}");
@@ -49,6 +78,11 @@ public sealed class AccountSyncService(
                 Apply(server, account);
                 return Task.CompletedTask;
             }, cancellationToken).ConfigureAwait(false);
+        }
+        }
+        finally
+        {
+            _pulling = false;
         }
     }
 

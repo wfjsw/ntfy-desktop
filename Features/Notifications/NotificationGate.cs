@@ -47,7 +47,8 @@ public sealed class NotificationGate : IDisposable
     public bool AreToastsSilenced => IsFocusAssistActive;
 
     // Effective toast suppression: global or topic, pause or snooze.
-    public bool IsTopicPaused(Guid topicId) => IsGloballyMuted || IsTopicSpecificallySnoozed(topicId);
+    public bool IsTopicPaused(Guid topicId) =>
+        IsGloballyMuted || IsTopicSpecificallyPaused(topicId) || IsTopicSpecificallySnoozed(topicId);
 
     public DateTimeOffset? TopicSnoozeUntil(Guid topicId) =>
         Future(_settings.GetTopicById(topicId)?.SnoozeUntilUtc);

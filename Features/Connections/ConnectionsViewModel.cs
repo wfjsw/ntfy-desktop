@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using NtfyDesktop.Core.Messaging;
+using NtfyDesktop.Features.Accounts;
 using NtfyDesktop.Features.Connections.Events;
 using NtfyDesktop.Features.History;
 using NtfyDesktop.Features.Settings;
@@ -19,10 +20,12 @@ public sealed partial class ConnectionsViewModel : ObservableObject
     private readonly ConnectionManager _connections;
     private readonly AppSettings _settings;
     private readonly HistoryRepository _history;
+    private readonly AccountSyncService _accounts;
 
     public ObservableCollection<TopicConnectionRow> Rows { get; } = new();
 
     [ObservableProperty] private bool _isEmpty = true;
+    [ObservableProperty] private bool _isRefreshingSubscriptions;
 
     // Gates the dev-only "Reset catch-up" button — present in Debug builds only.
     public bool ShowDevTools =>
@@ -32,11 +35,13 @@ public sealed partial class ConnectionsViewModel : ObservableObject
         false;
 #endif
 
-    public ConnectionsViewModel(ConnectionManager connections, AppSettings settings, HistoryRepository history, EventBus bus)
+    public ConnectionsViewModel(ConnectionManager connections, AppSettings settings, HistoryRepository history,
+        EventBus bus, AccountSyncService accounts)
     {
         _connections = connections;
         _settings = settings;
         _history = history;
+        _accounts = accounts;
 
         // Status — high-frequency: replace just the affected row, no rebuild.
         bus.Subscribe<TopicConnectionStatusChanged>(this, OnTopicConnectionStatusChanged, ThreadOption.UIThread);
@@ -63,6 +68,25 @@ public sealed partial class ConnectionsViewModel : ObservableObject
         }
         DisconnectAllCommand.NotifyCanExecuteChanged();
     }
+
+    [RelayCommand(CanExecute = nameof(CanRefreshSubscriptions))]
+    private async Task RefreshSubscriptions()
+    {
+        IsRefreshingSubscriptions = true;
+        try
+        {
+            await _accounts.PullAllAsync();
+        }
+        finally
+        {
+            IsRefreshingSubscriptions = false;
+        }
+    }
+
+    private bool CanRefreshSubscriptions() => !IsRefreshingSubscriptions;
+
+    partial void OnIsRefreshingSubscriptionsChanged(bool value) =>
+        RefreshSubscriptionsCommand.NotifyCanExecuteChanged();
 
     private void Refresh()
     {

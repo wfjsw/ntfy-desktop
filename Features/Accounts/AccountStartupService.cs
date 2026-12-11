@@ -9,8 +9,13 @@ public sealed class AccountStartupService(AccountSyncService sync) : IHostedServ
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _ = sync.PullAllAsync(cancellationToken);
+        sync.Start();
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        sync.Stop();
+        return Task.CompletedTask;
+    }
 }

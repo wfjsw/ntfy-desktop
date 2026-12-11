@@ -668,7 +668,7 @@ public partial class MainWindow
             Symbol = SymbolRegular.Pause24,
             Filled = true,
             FontSize = 12,
-            Margin = new Thickness(6, 0, 0, 0),
+            Margin = new Thickness(6, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = _pausedGlyphBrush,
             Visibility = Visibility.Collapsed,
@@ -676,7 +676,15 @@ public partial class MainWindow
 
         // Label row (topic name + pause glyph), optionally stacked over a muted
         // server-name subtitle (when server labels are shown).
-        var labelRow = new StackPanel { Orientation = Orientation.Horizontal };
+        var labelRow = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        labelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        labelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(label, 0);
+        Grid.SetColumn(pauseGlyph, 1);
+        pauseGlyph.HorizontalAlignment = HorizontalAlignment.Right;
         labelRow.Children.Add(label);
         labelRow.Children.Add(pauseGlyph);
 
@@ -684,6 +692,7 @@ public partial class MainWindow
         {
             Orientation = Orientation.Vertical,
             VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         textStack.Children.Add(labelRow);
 
@@ -701,7 +710,13 @@ public partial class MainWindow
             textStack.Children.Add(subtitle);
         }
 
-        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        var content = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(textStack, 1);
         content.Children.Add(pip);
         content.Children.Add(textStack);
 
@@ -721,7 +736,13 @@ public partial class MainWindow
             TargetPageType = typeof(FeedPage),
             Icon = icon,
             ContextMenu = contextMenu,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
+        // WPF-UI's content presenter is left-aligned. Size the row to the item's
+        // actual content width (40 is the icon column), so the glyph stays flush
+        // right when the pane or display scaling changes.
+        item.SizeChanged += (_, _) => content.Width = Math.Max(0, item.ActualWidth - 40);
+        content.Width = Math.Max(0, item.ActualWidth - 40);
         // ContextMenuOpening fires before the menu is shown, so populating here sizes
         // it correctly on the first open.
         item.ContextMenuOpening += (_, _) => PopulateTopicContextMenu(contextMenu, topic.Id);
