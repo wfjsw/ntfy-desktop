@@ -34,7 +34,7 @@
                            Command="{Binding DevResetCatchUpCommand}" />
                 <ui:Button Appearance="Secondary"
                            Content="Refresh"
-                           Icon="{ui:SymbolIcon ArrowSyncClockwise24}"
+                           Icon="{ui:SymbolIcon ArrowSyncCircle24}"
                            Margin="0,0,8,0"
                            Command="{Binding RefreshSubscriptionsCommand}" />
                 <ui:Button Appearance="Secondary"
